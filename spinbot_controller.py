@@ -1,251 +1,152 @@
-# ECE 449 Intelligent Systems Engineering
-# Fall 2023
-# Dr. Scott Dick
-from pickle import FALSE
+import math
+from typing import Dict, List, Optional, Tuple
 
-# Demonstration of a fuzzy tree-based controller for Kessler Game.
-# Please see the Kessler Game Development Guide by Dr. Scott Dick for a
-#   detailed discussion of this source code.
-
-from kesslergame import KesslerController # In Eclipse, the name of the library is kesslergame, not src.kesslergame
-from typing import Dict, Tuple
-from cmath import sqrt
+import numpy as np
 import skfuzzy as fuzz
 from skfuzzy import control as ctrl
-import math
-import numpy as np
-import matplotlib as plt
-
-
+from kesslergame import KesslerController
 
 
 class SpinBotController(KesslerController):
-    
-    
-        
     def __init__(self):
-        self.eval_frames = 0 #What is this?
-
-        # self.targeting_control is the targeting rulebase, which is static in this controller.      
-        # Declare variables
-        bullet_time = ctrl.Antecedent(np.arange(0,1.0,0.002), 'bullet_time')
-        theta_delta = ctrl.Antecedent(np.arange(-1*math.pi/30,math.pi/30,0.1), 'theta_delta') # Radians due to Python
-        ship_turn = ctrl.Consequent(np.arange(-180,180,1), 'ship_turn') # Degrees due to Kessler
-        ship_fire = ctrl.Consequent(np.arange(-1,1,0.1), 'ship_fire')
-        
-        #Declare fuzzy sets for bullet_time (how long it takes for the bullet to reach the intercept point)
-        bullet_time['S'] = fuzz.trimf(bullet_time.universe,[0,0,0.05])
-        bullet_time['M'] = fuzz.trimf(bullet_time.universe, [0,0.05,0.1])
-        bullet_time['L'] = fuzz.smf(bullet_time.universe,0.0,0.1)
-        
-        # Declare fuzzy sets for theta_delta (degrees of turn needed to reach the calculated firing angle)
-        # Hard-coded for a game step of 1/30 seconds
-        theta_delta['NL'] = fuzz.zmf(theta_delta.universe, -1*math.pi/30,-2*math.pi/90)
-        theta_delta['NM'] = fuzz.trimf(theta_delta.universe, [-1*math.pi/30, -2*math.pi/90, -1*math.pi/90])
-        theta_delta['NS'] = fuzz.trimf(theta_delta.universe, [-2*math.pi/90,-1*math.pi/90,math.pi/90])
-        # theta_delta['Z'] = fuzz.trimf(theta_delta.universe, [-1*math.pi/90,0,math.pi/90])
-        theta_delta['PS'] = fuzz.trimf(theta_delta.universe, [-1*math.pi/90,math.pi/90,2*math.pi/90])
-        theta_delta['PM'] = fuzz.trimf(theta_delta.universe, [math.pi/90,2*math.pi/90, math.pi/30])
-        theta_delta['PL'] = fuzz.smf(theta_delta.universe,2*math.pi/90,math.pi/30)
-        
-        # Declare fuzzy sets for the ship_turn consequent; this will be returned as turn_rate.
-        # Hard-coded for a game step of 1/30 seconds
-        ship_turn['NL'] = fuzz.trimf(ship_turn.universe, [-180,-180,-120])
-        ship_turn['NM'] = fuzz.trimf(ship_turn.universe, [-180,-120,-60])
-        ship_turn['NS'] = fuzz.trimf(ship_turn.universe, [-120,-60,60])
-        # ship_turn['Z'] = fuzz.trimf(ship_turn.universe, [-60,0,60])
-        ship_turn['PS'] = fuzz.trimf(ship_turn.universe, [-60,60,120])
-        ship_turn['PM'] = fuzz.trimf(ship_turn.universe, [60,120,180])
-        ship_turn['PL'] = fuzz.trimf(ship_turn.universe, [120,180,180])
-        
-        #Declare singleton fuzzy sets for the ship_fire consequent; -1 -> don't fire, +1 -> fire; this will be  thresholded
-        #   and returned as the boolean 'fire'
-        ship_fire['N'] = fuzz.trimf(ship_fire.universe, [-1,-1,0.0])
-        ship_fire['Y'] = fuzz.trimf(ship_fire.universe, [0.0,1,1]) 
-                
-        #Declare each fuzzy rule
-        rule1 = ctrl.Rule(bullet_time['L'] & theta_delta['NL'], (ship_turn['NL'], ship_fire['N']))
-        rule2 = ctrl.Rule(bullet_time['L'] & theta_delta['NM'], (ship_turn['NM'], ship_fire['N']))
-        rule3 = ctrl.Rule(bullet_time['L'] & theta_delta['NS'], (ship_turn['NS'], ship_fire['Y']))
-        # rule4 = ctrl.Rule(bullet_time['L'] & theta_delta['Z'], (ship_turn['Z'], ship_fire['Y']))
-        rule5 = ctrl.Rule(bullet_time['L'] & theta_delta['PS'], (ship_turn['PS'], ship_fire['Y']))
-        rule6 = ctrl.Rule(bullet_time['L'] & theta_delta['PM'], (ship_turn['PM'], ship_fire['N']))
-        rule7 = ctrl.Rule(bullet_time['L'] & theta_delta['PL'], (ship_turn['PL'], ship_fire['N']))
-        rule8 = ctrl.Rule(bullet_time['M'] & theta_delta['NL'], (ship_turn['NL'], ship_fire['N']))
-        rule9 = ctrl.Rule(bullet_time['M'] & theta_delta['NM'], (ship_turn['NM'], ship_fire['N']))
-        rule10 = ctrl.Rule(bullet_time['M'] & theta_delta['NS'], (ship_turn['NS'], ship_fire['Y']))
-        # rule11 = ctrl.Rule(bullet_time['M'] & theta_delta['Z'], (ship_turn['Z'], ship_fire['Y']))
-        rule12 = ctrl.Rule(bullet_time['M'] & theta_delta['PS'], (ship_turn['PS'], ship_fire['Y']))
-        rule13 = ctrl.Rule(bullet_time['M'] & theta_delta['PM'], (ship_turn['PM'], ship_fire['N']))
-        rule14 = ctrl.Rule(bullet_time['M'] & theta_delta['PL'], (ship_turn['PL'], ship_fire['N']))
-        rule15 = ctrl.Rule(bullet_time['S'] & theta_delta['NL'], (ship_turn['NL'], ship_fire['Y']))
-        rule16 = ctrl.Rule(bullet_time['S'] & theta_delta['NM'], (ship_turn['NM'], ship_fire['Y']))
-        rule17 = ctrl.Rule(bullet_time['S'] & theta_delta['NS'], (ship_turn['NS'], ship_fire['Y']))
-        # rule18 = ctrl.Rule(bullet_time['S'] & theta_delta['Z'], (ship_turn['Z'], ship_fire['Y']))
-        rule19 = ctrl.Rule(bullet_time['S'] & theta_delta['PS'], (ship_turn['PS'], ship_fire['Y']))
-        rule20 = ctrl.Rule(bullet_time['S'] & theta_delta['PM'], (ship_turn['PM'], ship_fire['Y']))
-        rule21 = ctrl.Rule(bullet_time['S'] & theta_delta['PL'], (ship_turn['PL'], ship_fire['Y']))
-     
-        #DEBUG
-        #bullet_time.view()
-        #theta_delta.view()
-        #ship_turn.view()
-        #ship_fire.view()
-     
-     
-        
-        # Declare the fuzzy controller, add the rules 
-        # This is an instance variable, and thus available for other methods in the same object. See notes.                         
-        # self.targeting_control = ctrl.ControlSystem([rule1, rule2, rule3, rule4, rule5, rule6, rule7, rule8, rule9, rule10, rule11, rule12, rule13, rule14, rule15])
-             
-        self.targeting_control = ctrl.ControlSystem()
-        self.targeting_control.addrule(rule1)
-        self.targeting_control.addrule(rule2)
-        self.targeting_control.addrule(rule3)
-        # self.targeting_control.addrule(rule4)
-        self.targeting_control.addrule(rule5)
-        self.targeting_control.addrule(rule6)
-        self.targeting_control.addrule(rule7)
-        self.targeting_control.addrule(rule8)
-        self.targeting_control.addrule(rule9)
-        self.targeting_control.addrule(rule10)
-        # self.targeting_control.addrule(rule11)
-        self.targeting_control.addrule(rule12)
-        self.targeting_control.addrule(rule13)
-        self.targeting_control.addrule(rule14)
-        self.targeting_control.addrule(rule15)
-        self.targeting_control.addrule(rule16)
-        self.targeting_control.addrule(rule17)
-        # self.targeting_control.addrule(rule18)
-        self.targeting_control.addrule(rule19)
-        self.targeting_control.addrule(rule20)
-        self.targeting_control.addrule(rule21)
-
-        
-        
-
-    def actions(self, ship_state: Dict, game_state: Dict) -> Tuple[float, float, bool]:
         """
-        Method processed each time step by this controller.
-        """
-        # These were the constant actions in the basic demo, just spinning and shooting.
-        #thrust = 0 <- How do the values scale with asteroid velocity vector?
-        #turn_rate = 90 <- How do the values scale with asteroid velocity vector?
-        
-        # Answers: Asteroid position and velocity are split into their x,y components in a 2-element ?array each.
-        # So are the ship position and velocity, and bullet position and velocity. 
-        # Units appear to be meters relative to origin (where?), m/sec, m/sec^2 for thrust.
-        # Everything happens in a time increment: delta_time, which appears to be 1/30 sec; this is hardcoded in many places.
-        # So, position is updated by multiplying velocity by delta_time, and adding that to position.
-        # Ship velocity is updated by multiplying thrust by delta time.
-        # Ship position for this time increment is updated after the the thrust was applied.
-        
+        This controller uses fuzzy logic similar to lab 4.
+        angle_to_turn is in degrees and represents the angle the ship should turn.
+        turn_rate is in degrees per second and represents how fast the ship should turn.
+        ship_fire is decides whether the ship should fire or not.
 
-        # My demonstration controller does not move the ship, only rotates it to shoot the nearest asteroid.
-        # Goal: demonstrate processing of game state, fuzzy controller, intercept computation 
-        # Intercept-point calculation derived from the Law of Cosines, see notes for details and citation.
+        """ 
+        # Define fuzzy logic variables for angle to turn, turn rate, and shooting decision.
+        angle_to_turn = ctrl.Antecedent(np.arange(-180, 181, 1), 'angle_to_turn')
+        turn_rate = ctrl.Consequent(np.arange(-180, 181, 1), 'turn_rate')
+        ship_fire = ctrl.Consequent(np.linspace(0, 1, 101), 'ship_fire')
 
-        # Find the closest asteroid (disregards asteroid velocity)
-        ship_pos_x = ship_state["position"][0]     # See src/kesslergame/ship.py in the KesslerGame Github
-        ship_pos_y = ship_state["position"][1]       
-        closest_asteroid = None
-        
-        for a in game_state["asteroids"]:
-            #Loop through all asteroids, find minimum Eudlidean distance
-            curr_dist = math.sqrt((ship_pos_x - a["position"][0])**2 + (ship_pos_y - a["position"][1])**2)
-            if closest_asteroid is None :
-                # Does not yet exist, so initialize first asteroid as the minimum. Ugh, how to do?
-                closest_asteroid = dict(aster = a, dist = curr_dist)
-                
-            else:    
-                # closest_asteroid exists, and is thus initialized. 
-                if closest_asteroid["dist"] > curr_dist:
-                    # New minimum found
-                    closest_asteroid["aster"] = a
-                    closest_asteroid["dist"] = curr_dist
+        # Define fuzzy logic membership functions for angle to turn, turn rate, and shooting decision.
+        angle_to_turn['left'] = fuzz.trapmf(angle_to_turn.universe, [-180, -180, -5, 0])
+        angle_to_turn['aligned'] = fuzz.trimf(angle_to_turn.universe, [-5, 0, 5])
+        angle_to_turn['right'] = fuzz.trapmf(angle_to_turn.universe, [0, 5, 180, 180])
 
-        # closest_asteroid is now the nearest asteroid object. 
-        # Calculate intercept time given ship & asteroid position, asteroid velocity vector, bullet speed (not direction).
-        # Based on Law of Cosines calculation, see notes.
-        
-        # Side D of the triangle is given by closest_asteroid.dist. Need to get the asteroid-ship direction
-        #    and the angle of the asteroid's current movement.
-        # REMEMBER TRIG FUNCTIONS ARE ALL IN RADAINS!!!
-        
-        
-        asteroid_ship_x = ship_pos_x - closest_asteroid["aster"]["position"][0]
-        asteroid_ship_y = ship_pos_y - closest_asteroid["aster"]["position"][1]
-        
-        asteroid_ship_theta = math.atan2(asteroid_ship_y,asteroid_ship_x)
-        
-        asteroid_direction = math.atan2(closest_asteroid["aster"]["velocity"][1], closest_asteroid["aster"]["velocity"][0]) # Velocity is a 2-element array [vx,vy].
-        my_theta2 = asteroid_ship_theta - asteroid_direction
-        cos_my_theta2 = math.cos(my_theta2)
-        # Need the speeds of the asteroid and bullet. speed * time is distance to the intercept point
-        asteroid_vel = math.sqrt(closest_asteroid["aster"]["velocity"][0]**2 + closest_asteroid["aster"]["velocity"][1]**2)
-        bullet_speed = 800 # Hard-coded bullet speed from bullet.py
-        
-        # Determinant of the quadratic formula b^2-4ac
-        targ_det = (-2 * closest_asteroid["dist"] * asteroid_vel * cos_my_theta2)**2 - (4*(asteroid_vel**2 - bullet_speed**2) * (closest_asteroid["dist"]**2))
-        
-        # Combine the Law of Cosines with the quadratic formula for solve for intercept time. Remember, there are two values produced.
-        intrcpt1 = ((2 * closest_asteroid["dist"] * asteroid_vel * cos_my_theta2) + math.sqrt(targ_det)) / (2 * (asteroid_vel**2 -bullet_speed**2))
-        intrcpt2 = ((2 * closest_asteroid["dist"] * asteroid_vel * cos_my_theta2) - math.sqrt(targ_det)) / (2 * (asteroid_vel**2-bullet_speed**2))
-        
-        # Take the smaller intercept time, as long as it is positive; if not, take the larger one.
-        if intrcpt1 > intrcpt2:
-            if intrcpt2 >= 0:
-                bullet_t = intrcpt2
-            else:
-                bullet_t = intrcpt1
-        else:
-            if intrcpt1 >= 0:
-                bullet_t = intrcpt1
-            else:
-                bullet_t = intrcpt2
-                
-        # Calculate the intercept point. The work backwards to find the ship's firing angle my_theta1.
-        # Velocities are in m/sec, so bullet_t is in seconds. Add one tik, hardcoded to 1/30 sec.
-        intrcpt_x = closest_asteroid["aster"]["position"][0] + closest_asteroid["aster"]["velocity"][0] * (bullet_t+1/30)
-        intrcpt_y = closest_asteroid["aster"]["position"][1] + closest_asteroid["aster"]["velocity"][1] * (bullet_t+1/30)
+        # Spin near maximum speed when turning; slow down when aligned.
+        turn_rate['left'] = fuzz.trimf(turn_rate.universe, [-180, -180, -150])
+        turn_rate['straight'] = fuzz.trimf(turn_rate.universe, [-10, 0, 10])
+        turn_rate['right'] = fuzz.trimf(turn_rate.universe, [150, 180, 180])
 
-        
-        my_theta1 = math.atan2((intrcpt_y - ship_pos_y),(intrcpt_x - ship_pos_x))
-        
-        # Lastly, find the difference betwwen firing angle and the ship's current orientation. BUT THE SHIP HEADING IS IN DEGREES.
-        shooting_theta = my_theta1 - ((math.pi/180)*ship_state["heading"])
-        
-        # Wrap all angles to (-pi, pi)
-        shooting_theta = (shooting_theta + math.pi) % (2 * math.pi) - math.pi
-        
-        # Pass the inputs to the rulebase and fire it
-        shooting = ctrl.ControlSystemSimulation(self.targeting_control,flush_after_run=1)
-        
-        shooting.input['bullet_time'] = bullet_t
-        shooting.input['theta_delta'] = shooting_theta
-        
-        shooting.compute()
-        
-        # Get the defuzzified outputs
-        turn_rate = shooting.output['ship_turn']
-        
-        if shooting.output['ship_fire'] >= 0:
-            fire = True
-        else:
-            fire = False
-               
-        # And return your three outputs to the game simulation. Controller algorithm complete.
+        # Define fuzzy logic membership functions for shooting decision.
+        ship_fire['no'] = fuzz.trimf(ship_fire.universe, [0, 0, 0.5])
+        ship_fire['yes'] = fuzz.trimf(ship_fire.universe, [0.5, 1, 1])
+
+        # Define fuzzy logic rules for turning and shooting decisions.
+        rule1 = ctrl.Rule(angle_to_turn['left'], (turn_rate['left'], ship_fire['no']))
+        rule2 = ctrl.Rule(angle_to_turn['aligned'], (turn_rate['straight'], ship_fire['yes']))
+        rule3 = ctrl.Rule(angle_to_turn['right'], (turn_rate['right'], ship_fire['no']))
+
+        self.shooting_control = ctrl.ControlSystem([rule1, rule2, rule3])
+        self.bullet_speed = 800.0
+        self.fire_threshold = 0.5
+        self.collision_lookahead = 3.0  # Only target threats within this many seconds.
+        self.collision_margin = 20.0  # Extra clearance around the combined radii, in metres.
+
+    def movement_actions(self, ship_state: Dict, game_state: Dict) -> Tuple[float, float, bool]:
+        """Returns thrust, movement turn rate, and mine drop decision."""
         thrust = 0.0
-
+        movement_turn = 0.0
         drop_mine = False
-        
-        self.eval_frames +=1
-        
-        #DEBUG
-        print(thrust, bullet_t, shooting_theta, turn_rate, fire)
-        
+        return thrust, movement_turn, drop_mine
+
+    def calculate_all_asteroid_distance(self, ship_state: Dict, asteroids: List[Dict]) -> List[float]:
+        """Return distances in the same order as the asteroids list."""
+        ship_x, ship_y = ship_state['position']
+        distances = []
+        for asteroid in asteroids:
+            asteroid_x, asteroid_y = asteroid['position']
+            distance = math.hypot(asteroid_x - ship_x, asteroid_y - ship_y)
+            distances.append(distance)
+        return distances
+
+    def find_collision_threat(self, ship_state: Dict, asteroids: List[Dict]) -> Optional[Dict]:
+        """Find the soonest predicted collision, assuming straight-line motion."""
+        ship_x, ship_y = ship_state['position']
+        ship_vx, ship_vy = ship_state['velocity']
+        distances = self.calculate_all_asteroid_distance(ship_state, asteroids)
+        target = None
+        soonest_collision = float('inf')
+
+        for asteroid, distance in zip(asteroids, distances):
+            # Relative position of the asteroid with respect to the ship.
+            dx = asteroid['position'][0] - ship_x
+            dy = asteroid['position'][1] - ship_y
+            # Relative velocity accounts for the ship moving too
+            vx = asteroid['velocity'][0] - ship_vx
+            vy = asteroid['velocity'][1] - ship_vy
+            # safe distance to avoid collision with this asteroid.
+            safe_distance = ship_state['radius'] + asteroid['radius'] + self.collision_margin
+
+            # If already within the safe distance, consider it an immediate collision.
+            if distance <= safe_distance:
+                collision_time = 0.0
+            else:
+                speed_squared = vx * vx + vy * vy
+                if speed_squared <= 1e-12:
+                    continue  # No relative movement, so the gap will not close.
+                closest_time = -(dx * vx + dy * vy) / speed_squared
+                if closest_time <= 0:
+                    continue  # Moving away from the ship.
+
+                # When they are at the closest, calculate the separation distance.
+                closest_x = dx + vx * closest_time
+                closest_y = dy + vy * closest_time
+                separation_squared = closest_x * closest_x + closest_y * closest_y
+                # Check if the separation at closest approach is within the safe distance.
+                if separation_squared > safe_distance * safe_distance:
+                    continue  # Passes beside the ship without a collision.
+
+                # First entry into the safety radius occurs before closest approach.
+                collision_time = closest_time - math.sqrt(
+                    (safe_distance * safe_distance - separation_squared) / speed_squared)
+
+            if collision_time <= self.collision_lookahead and collision_time < soonest_collision:
+                target = asteroid
+                soonest_collision = collision_time
+
+        return target
+
+    def shooting_actions(self, ship_state: Dict, game_state: Dict) -> Tuple[Optional[float], bool]:
+        """Aim at an imminent collision threat; otherwise leave turning to movement."""
+        asteroids = game_state['asteroids']
+        if not asteroids:
+            return None, False
+
+        target = self.find_collision_threat(ship_state, asteroids)
+        if target is None:
+            return None, False
+
+        ship_x, ship_y = ship_state['position']
+        target_x, target_y = target['position']
+        target_velocity_x, target_velocity_y = target['velocity']
+
+        # Basic lead estimate, not an exact intercept or a wrapped-map solver.
+        travel_time = math.hypot(target_x - ship_x, target_y - ship_y) / self.bullet_speed
+        target_x += target_velocity_x * travel_time
+        target_y += target_velocity_y * travel_time
+        target_angle = math.degrees(math.atan2(target_y - ship_y, target_x - ship_x))
+        angle_to_turn = (target_angle - ship_state['heading'] + 180) % 360 - 180
+
+        shooting = ctrl.ControlSystemSimulation(self.shooting_control)
+        shooting.input['angle_to_turn'] = angle_to_turn
+        shooting.compute()
+
+        aiming_turn = float(shooting.output['turn_rate'])
+        fire = bool(shooting.output['ship_fire'] > self.fire_threshold)
+        return aiming_turn, fire
+
+    def actions(self, ship_state: Dict, game_state: Dict) -> Tuple[float, float, bool, bool]:
+        thrust, movement_turn, drop_mine = self.movement_actions(ship_state, game_state)
+        aiming_turn, fire = self.shooting_actions(ship_state, game_state)
+
+        # Shooting overrides movement turning only while targeting a collision threat.
+        turn_rate = aiming_turn if aiming_turn is not None else movement_turn
         return thrust, turn_rate, fire, drop_mine
 
     @property
     def name(self) -> str:
-        return "SpinBot Controller"
+        return "SpinBot"
