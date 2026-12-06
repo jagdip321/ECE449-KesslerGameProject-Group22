@@ -6,9 +6,9 @@ import skfuzzy as fuzz
 from skfuzzy import control as ctrl
 from kesslergame import KesslerController
 
-
+BEST_GENOME = (0.5, 0.5, 0.5, 0.5)   # replaced by the GA result
 class SpinBotController(KesslerController):
-    def __init__(self):
+    def __init__(self, g=None):
         """
         This controller uses fuzzy logic similar to lab 4.
         angle_to_turn is in degrees and represents the angle the ship should turn.
@@ -92,7 +92,7 @@ class SpinBotController(KesslerController):
 
         self.movement_control = ctrl.ControlSystem(move_rules)
         self.movement_sim = ctrl.ControlSystemSimulation(self.movement_control)
-        self.build_mine_fis()
+        self.build_mine_fis(g)
 
     def find_closest_asteroid(self, ship_state: Dict, asteroids: List[Dict]) -> Tuple[Dict, float]:
         """Return the closest asteroid and its distance from the ship."""
@@ -127,7 +127,7 @@ class SpinBotController(KesslerController):
         self.mine_sim.compute()
         speed = math.hypot(*ship_state['velocity'])
         drop_mine = bool(self.mine_sim.output['drop'] > self.mine_threshold
-                         and ship_state['can_deploy_mine'] and speed > 50)
+                         and ship_state['can_deploy_mine'] and ship_state['can_deploy_mine'] and speed > self.mine_speed_gate)
 
         return thrust, movement_turn, drop_mine
 
@@ -225,24 +225,32 @@ class SpinBotController(KesslerController):
         turn_rate = aiming_turn if aiming_turn is not None else movement_turn
         return thrust, turn_rate, fire, drop_mine
 
-    def build_mine_fis(self, g=(0.5, 0.5, 0.5)):
-        """Mine FIS. g = 3 genes in [0, 1] (defaults now, tuned by the GA later)."""
-        near = ctrl.Antecedent(np.arange(0, 401, 1), 'near_dist')   # nearest asteroid, m
-        crowd = ctrl.Antecedent(np.arange(0, 11, 1), 'crowd')       # asteroids within 250 m
+    def build_mine_fis(self, g=None):
+        """Mine FIS. g = 4 genes in [0, 1], tuned by the GA (see BEST_GENOME)."""
+        g = g if g is not None else BEST_GENOME
+
+        near = ctrl.Antecedent(np.arange(0, 401, 1), 'near_dist')  # nearest asteroid, m
+        crowd = ctrl.Antecedent(np.arange(0, 11, 1), 'crowd')  # asteroids within 250 m
         drop = ctrl.Consequent(np.linspace(0, 1, 101), 'drop')
-        c, n = 50 + g[0] * 150, 1 + g[1] * 4                        # "close" cutoff, "many" cutoff
+        c, n = 100 + g[0] * 200, 1 + g[1] * 2  # "close" cutoff, "many" cutoff
+
         near['close'] = fuzz.trimf(near.universe, [0, 0, c])
         near['far'] = fuzz.trapmf(near.universe, [0, c, 400, 400])
+
         crowd['few'] = fuzz.trimf(crowd.universe, [0, 0, n])
         crowd['many'] = fuzz.trapmf(crowd.universe, [0, n, 10, 10])
+
         drop['no'] = fuzz.trimf(drop.universe, [0, 0, 0.5])
         drop['yes'] = fuzz.trimf(drop.universe, [0.5, 1, 1])
+
         self.mine_control = ctrl.ControlSystem([
             ctrl.Rule(near['close'] & crowd['many'], drop['yes']),
             ctrl.Rule(near['close'] & crowd['few'], drop['no']),
             ctrl.Rule(near['far'], drop['no'])])
+
         self.mine_sim = ctrl.ControlSystemSimulation(self.mine_control)
-        self.mine_threshold = 0.3 + g[2] * 0.4
+        self.mine_threshold = 0.2 + g[2] * 0.4
+        self.mine_speed_gate = 10 + g[3] * 60
 
     @property
     def name(self) -> str:
