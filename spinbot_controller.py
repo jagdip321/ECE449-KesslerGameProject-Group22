@@ -15,7 +15,7 @@ class SpinBotController(KesslerController):
         turn_rate is in degrees per second and represents how fast the ship should turn.
         ship_fire is decides whether the ship should fire or not.
 
-        """ 
+        """
         # Define fuzzy logic variables for angle to turn, turn rate, and shooting decision.
         angle_to_turn = ctrl.Antecedent(np.arange(-180, 181, 1), 'angle_to_turn')
         turn_rate = ctrl.Consequent(np.arange(-180, 181, 1), 'turn_rate')
@@ -46,10 +46,79 @@ class SpinBotController(KesslerController):
         self.collision_lookahead = 3.0  # Only target threats within this many seconds.
         self.collision_margin = 20.0  # Extra clearance around the combined radii, in metres.
 
+        # Define fuzzy logic variables for movement thrust and rotation.
+        self.max_movement_dist = 500.0
+        asteroid_distance = ctrl.Antecedent(np.arange(0, 501, 5), 'asteroid_distance')
+        asteroid_angle = ctrl.Antecedent(np.arange(-180, 181, 1), 'asteroid_angle')
+        ship_thrust = ctrl.Consequent(np.arange(-150, 151, 5), 'ship_thrust')
+        move_turn = ctrl.Consequent(np.arange(-180, 181, 1), 'move_turn')
+
+        # Membership functions for distance and relative angle to the nearest asteroid.
+        asteroid_distance['close'] = fuzz.trapmf(asteroid_distance.universe, [0, 0, 80, 150])
+        asteroid_distance['medium'] = fuzz.trimf(asteroid_distance.universe, [100, 225, 350])
+        asteroid_distance['far'] = fuzz.trapmf(asteroid_distance.universe, [280, 380, 500, 500])
+
+        asteroid_angle['back_left'] = fuzz.trapmf(asteroid_angle.universe, [-180, -180, -135, -90])
+        asteroid_angle['left'] = fuzz.trimf(asteroid_angle.universe, [-135, -90, -30])
+        asteroid_angle['front'] = fuzz.trimf(asteroid_angle.universe, [-60, 0, 60])
+        asteroid_angle['right'] = fuzz.trimf(asteroid_angle.universe, [30, 90, 135])
+        asteroid_angle['back_right'] = fuzz.trapmf(asteroid_angle.universe, [90, 135, 180, 180])
+
+        # Membership functions for thrust and movement turn rate.
+        ship_thrust['reverse'] = fuzz.trimf(ship_thrust.universe, [-150, -150, -50])
+        ship_thrust['none'] = fuzz.trimf(ship_thrust.universe, [-20, 0, 20])
+        ship_thrust['cruise'] = fuzz.trimf(ship_thrust.universe, [10, 50, 90])
+        ship_thrust['forward'] = fuzz.trimf(ship_thrust.universe, [60, 150, 150])
+
+        move_turn['left'] = fuzz.trimf(move_turn.universe, [-180, -180, -90])
+        move_turn['straight'] = fuzz.trimf(move_turn.universe, [-20, 0, 20])
+        move_turn['right'] = fuzz.trimf(move_turn.universe, [90, 180, 180])
+
+        # Rules for dodging close asteroids and turning toward further ones.
+        move_rules = [
+            ctrl.Rule(asteroid_distance['close'] & asteroid_angle['front'], (ship_thrust['reverse'], move_turn['straight'])),
+            ctrl.Rule(asteroid_distance['close'] & asteroid_angle['left'], (ship_thrust['cruise'], move_turn['right'])),
+            ctrl.Rule(asteroid_distance['close'] & asteroid_angle['right'], (ship_thrust['cruise'], move_turn['left'])),
+            ctrl.Rule(asteroid_distance['close'] & (asteroid_angle['back_left'] | asteroid_angle['back_right']), (ship_thrust['forward'], move_turn['straight'])),
+
+            ctrl.Rule(asteroid_distance['medium'] & asteroid_angle['front'], (ship_thrust['none'], move_turn['straight'])),
+            ctrl.Rule(asteroid_distance['medium'] & (asteroid_angle['left'] | asteroid_angle['back_left']), (ship_thrust['none'], move_turn['left'])),
+            ctrl.Rule(asteroid_distance['medium'] & (asteroid_angle['right'] | asteroid_angle['back_right']), (ship_thrust['none'], move_turn['right'])),
+
+            ctrl.Rule(asteroid_distance['far'] & asteroid_angle['front'], (ship_thrust['cruise'], move_turn['straight'])),
+            ctrl.Rule(asteroid_distance['far'] & (asteroid_angle['left'] | asteroid_angle['back_left']), (ship_thrust['none'], move_turn['left'])),
+            ctrl.Rule(asteroid_distance['far'] & (asteroid_angle['right'] | asteroid_angle['back_right']), (ship_thrust['none'], move_turn['right'])),
+        ]
+
+        self.movement_control = ctrl.ControlSystem(move_rules)
+        self.movement_sim = ctrl.ControlSystemSimulation(self.movement_control)
+
+    def find_closest_asteroid(self, ship_state: Dict, asteroids: List[Dict]) -> Tuple[Dict, float]:
+        """Return the closest asteroid and its distance from the ship."""
+        distances = self.calculate_all_asteroid_distance(ship_state, asteroids)
+        closest_idx = int(np.argmin(distances))
+        return asteroids[closest_idx], distances[closest_idx]
+
     def movement_actions(self, ship_state: Dict, game_state: Dict) -> Tuple[float, float, bool]:
         """Returns thrust, movement turn rate, and mine drop decision."""
-        thrust = 0.0
-        movement_turn = 0.0
+        asteroids = game_state['asteroids']
+        if not asteroids:
+            return 0.0, 0.0, False
+
+        closest_asteroid, closest_dist = self.find_closest_asteroid(ship_state, asteroids)
+        ship_x, ship_y = ship_state['position']
+        ast_x, ast_y = closest_asteroid['position']
+
+        angle_to_asteroid = math.degrees(math.atan2(ast_y - ship_y, ast_x - ship_x))
+        rel_angle = (angle_to_asteroid - ship_state['heading'] + 180) % 360 - 180
+        clamped_dist = min(closest_dist, self.max_movement_dist)
+
+        self.movement_sim.input['asteroid_distance'] = clamped_dist
+        self.movement_sim.input['asteroid_angle'] = rel_angle
+        self.movement_sim.compute()
+
+        thrust = float(self.movement_sim.output['ship_thrust'])
+        movement_turn = float(self.movement_sim.output['move_turn'])
         drop_mine = False
         return thrust, movement_turn, drop_mine
 
