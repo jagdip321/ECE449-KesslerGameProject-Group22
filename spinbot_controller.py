@@ -6,7 +6,8 @@ import skfuzzy as fuzz
 from skfuzzy import control as ctrl
 from kesslergame import KesslerController
 
-BEST_GENOME = (0.384, 0.728, 0.459, 0.932, 0.375, 0.5, 0.333, 0.333, 0.5)
+BEST_GENOME = (0.337, 0.837, 0.707, 0.891, 1, 0, 0.402, 0.485, 0.592)  # After 20 generations of the GA at the bottom of this file
+
 class SpinBotController(KesslerController):
     def __init__(self, g=None):
         """
@@ -228,7 +229,7 @@ class SpinBotController(KesslerController):
         return thrust, turn_rate, fire, drop_mine
 
     def build_mine_fis(self, g=None):
-        """Mine FIS. g = 9 genes in [0, 1], tuned by the GA (see BEST_GENOME)."""
+        """Mine FIS. Uses genes g[0]..g[3] in [0, 1], tuned by the GA (see BEST_GENOME)."""
         g = g if g is not None else BEST_GENOME
 
         near = ctrl.Antecedent(np.arange(0, 401, 1), 'near_dist')  # nearest asteroid, m
@@ -257,3 +258,82 @@ class SpinBotController(KesslerController):
     @property
     def name(self) -> str:
         return "SpinBot"
+
+
+# ---------------------------------------------------------------------------
+# Genetic algorithm (training only). Run this file directly to train:
+#     python spinbot_controller.py
+# Nothing below runs when the file is imported as a controller.
+# ---------------------------------------------------------------------------
+import random
+
+N_GENES, POP, GENS, RUNS = 9, 20, 20, 4
+BASELINE = [0.384, 0.728, 0.459, 0.932, 0.375, 0.5, 0.333, 0.333, 0.5]
+
+
+def make_scenario():
+    from kesslergame import Scenario
+    return Scenario(name='GA Scenario',
+                    num_asteroids=10,
+                    ship_states=[
+                        {'position': (400, 400), 'angle': 90, 'lives': 3, 'team': 1, 'mines_remaining': 3},
+                        {'position': (400, 600), 'angle': 90, 'lives': 3, 'team': 2, 'mines_remaining': 3},
+                    ],
+                    map_size=(1000, 800),
+                    time_limit=120,
+                    ammo_limit_multiplier=0,
+                    stop_if_no_ammo=False)
+
+
+def play(job):
+    """One game: (genome, seed) -> fitness. Higher is better."""
+    from kesslergame import TrainerEnvironment
+    from test_controller import TestController  # only needed for training
+    genome, seed = job
+    random.seed(seed)
+    env = TrainerEnvironment(settings={'perf_tracker': False, 'frequency': 30})
+    score, _ = env.run(scenario=make_scenario(),
+                       controllers=[SpinBotController(tuple(genome)), TestController()])
+    me, opp = score.teams[0], score.teams[1]
+    return (me.asteroids_hit - opp.asteroids_hit) - 10 * me.deaths
+
+
+_cache = {}
+
+
+def evaluate(pop, pool):
+    """Fitness of each genome = sum over RUNS seeds. Cached by genome."""
+    todo = [g for g in {tuple(g) for g in pop} if g not in _cache]
+    jobs = [(g, s) for g in todo for s in range(RUNS)]
+    results = pool.map(play, jobs, chunksize=1)
+    for i, g in enumerate(todo):
+        _cache[g] = sum(results[i * RUNS:(i + 1) * RUNS])
+    return [_cache[tuple(g)] for g in pop]
+
+
+def run_ga():
+    from multiprocessing import Pool
+    clamp = lambda x: min(1.0, max(0.0, x))
+    pop = [list(BASELINE)] + [[random.random() for _ in range(N_GENES)] for _ in range(POP - 1)]
+    with Pool() as pool:
+        for gen in range(GENS):
+            fit = evaluate(pop, pool)
+            ranked = sorted(zip(fit, pop), key=lambda t: t[0], reverse=True)
+            print(gen, ranked[0][0], [round(x, 3) for x in ranked[0][1]], flush=True)
+            new = [list(g) for _, g in ranked[:2]]  # elitism
+            while len(new) < POP:
+                a = max(random.sample(ranked, 3), key=lambda t: t[0])[1]  # tournament
+                b = max(random.sample(ranked, 3), key=lambda t: t[0])[1]
+                child = []
+                for x, y in zip(a, b):
+                    w = random.random()
+                    child.append(clamp(w * x + (1 - w) * y + random.gauss(0, 0.1)))
+                new.append(child)
+            pop = new
+        fit = evaluate(pop, pool)
+    best = max(zip(fit, pop), key=lambda t: t[0])[1]
+    print('BEST_GENOME =', tuple(round(x, 3) for x in best))
+
+
+if __name__ == '__main__':
+    run_ga()
