@@ -6,7 +6,7 @@ import skfuzzy as fuzz
 from skfuzzy import control as ctrl
 from kesslergame import KesslerController
 
-BEST_GENOME = (0.5, 0.5, 0.5, 0.5)   # replaced by the GA result
+BEST_GENOME = (0.384, 0.728, 0.459, 0.932)   # found by ga_train.py
 class SpinBotController(KesslerController):
     def __init__(self, g=None):
         """
