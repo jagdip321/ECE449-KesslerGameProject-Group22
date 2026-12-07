@@ -1,3 +1,6 @@
+# SpinBotController for the Kessler Game using genetic fuzzy logic
+# Implemented by Jagdip Singh Brar, David Oluwatobiloba Ola and Harshit Singla from Group #22
+
 import math
 from typing import Dict, List, Optional, Tuple
 
