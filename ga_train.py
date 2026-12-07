@@ -4,7 +4,8 @@ from kesslergame import Scenario, TrainerEnvironment
 from test_controller import TestController
 from spinbot_controller import SpinBotController
 
-N_GENES, POP, GENS, RUNS = 4, 16, 10, 3
+N_GENES, POP, GENS, RUNS = 9, 20, 20, 4
+BASELINE = [0.384, 0.728, 0.459, 0.932, 0.375, 0.5, 0.333, 0.333, 0.5]
 
 def make_scenario():
     return Scenario(name='GA', num_asteroids=10, map_size=(1000, 800), time_limit=120,
@@ -21,12 +22,17 @@ def play(job):
     me, opp = score.teams[0], score.teams[1]
     return (me.asteroids_hit - opp.asteroids_hit) - 10 * me.deaths
 
+cache = {}
+
 def evaluate(pop, pool):
-    res = pool.map(play, [(g, s) for g in pop for s in range(RUNS)])
-    return [sum(res[i * RUNS:(i + 1) * RUNS]) for i in range(len(pop))]
+    todo = [g for g in pop if tuple(g) not in cache]
+    res = pool.map(play, [(g, s) for g in todo for s in range(RUNS)], chunksize=1)
+    for i, g in enumerate(todo):
+        cache[tuple(g)] = sum(res[i * RUNS:(i + 1) * RUNS])
+    return [cache[tuple(g)] for g in pop]
 
 if __name__ == '__main__':
-    pop = [[random.random() for _ in range(N_GENES)] for _ in range(POP)]
+    pop = [list(BASELINE)] + [[random.random() for _ in range(N_GENES)] for _ in range(POP - 1)]
     with Pool() as pool:
         for gen in range(GENS):
             fit = evaluate(pop, pool)

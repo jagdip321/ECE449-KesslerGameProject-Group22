@@ -6,7 +6,7 @@ import skfuzzy as fuzz
 from skfuzzy import control as ctrl
 from kesslergame import KesslerController
 
-BEST_GENOME = (0.384, 0.728, 0.459, 0.932)   # found by ga_train.py
+BEST_GENOME = (0.384, 0.728, 0.459, 0.932, 0.375, 0.5, 0.333, 0.333, 0.5)
 class SpinBotController(KesslerController):
     def __init__(self, g=None):
         """
@@ -17,14 +17,16 @@ class SpinBotController(KesslerController):
 
         """
         # Define fuzzy logic variables for angle to turn, turn rate, and shooting decision.
+        g = g if g is not None else BEST_GENOME
         angle_to_turn = ctrl.Antecedent(np.arange(-180, 181, 1), 'angle_to_turn')
         turn_rate = ctrl.Consequent(np.arange(-180, 181, 1), 'turn_rate')
         ship_fire = ctrl.Consequent(np.linspace(0, 1, 101), 'ship_fire')
 
         # Define fuzzy logic membership functions for angle to turn, turn rate, and shooting decision.
-        angle_to_turn['left'] = fuzz.trapmf(angle_to_turn.universe, [-180, -180, -5, 0])
-        angle_to_turn['aligned'] = fuzz.trimf(angle_to_turn.universe, [-5, 0, 5])
-        angle_to_turn['right'] = fuzz.trapmf(angle_to_turn.universe, [0, 5, 180, 180])
+        w = 2 + g[4] * 8  # "aligned" half-width in degrees
+        angle_to_turn['left'] = fuzz.trapmf(angle_to_turn.universe, [-180, -180, -w, 0])
+        angle_to_turn['aligned'] = fuzz.trimf(angle_to_turn.universe, [-w, 0, w])
+        angle_to_turn['right'] = fuzz.trapmf(angle_to_turn.universe, [0, w, 180, 180])
 
         # Spin near maximum speed when turning; slow down when aligned.
         turn_rate['left'] = fuzz.trimf(turn_rate.universe, [-180, -180, -150])
@@ -42,8 +44,8 @@ class SpinBotController(KesslerController):
 
         self.shooting_control = ctrl.ControlSystem([rule1, rule2, rule3])
         self.bullet_speed = 800.0
-        self.fire_threshold = 0.5
-        self.collision_lookahead = 3.0  # Only target threats within this many seconds.
+        self.fire_threshold = 0.3 + g[5] * 0.4
+        self.collision_lookahead = 1.5 + g[8] * 3.0  # Only target threats within this many seconds.
         self.collision_margin = 20.0  # Extra clearance around the combined radii, in metres.
 
         # Define fuzzy logic variables for movement thrust and rotation.
@@ -54,7 +56,7 @@ class SpinBotController(KesslerController):
         move_turn = ctrl.Consequent(np.arange(-180, 181, 1), 'move_turn')
 
         # Membership functions for distance and relative angle to the nearest asteroid.
-        asteroid_distance['close'] = fuzz.trapmf(asteroid_distance.universe, [0, 0, 80, 150])
+        asteroid_distance['close'] = fuzz.trapmf(asteroid_distance.universe, [0, 0, 60 + g[6] * 60, 130 + g[6] * 60])
         asteroid_distance['medium'] = fuzz.trimf(asteroid_distance.universe, [100, 225, 350])
         asteroid_distance['far'] = fuzz.trapmf(asteroid_distance.universe, [280, 380, 500, 500])
 
@@ -67,7 +69,7 @@ class SpinBotController(KesslerController):
         # Membership functions for thrust and movement turn rate.
         ship_thrust['reverse'] = fuzz.trimf(ship_thrust.universe, [-150, -150, -50])
         ship_thrust['none'] = fuzz.trimf(ship_thrust.universe, [-20, 0, 20])
-        ship_thrust['cruise'] = fuzz.trimf(ship_thrust.universe, [10, 50, 90])
+        ship_thrust['cruise'] = fuzz.trimf(ship_thrust.universe, [10, 30 + g[7] * 60, 90])
         ship_thrust['forward'] = fuzz.trimf(ship_thrust.universe, [60, 150, 150])
 
         move_turn['left'] = fuzz.trimf(move_turn.universe, [-180, -180, -90])
@@ -127,7 +129,7 @@ class SpinBotController(KesslerController):
         self.mine_sim.compute()
         speed = math.hypot(*ship_state['velocity'])
         drop_mine = bool(self.mine_sim.output['drop'] > self.mine_threshold
-                         and ship_state['can_deploy_mine'] and ship_state['can_deploy_mine'] and speed > self.mine_speed_gate)
+                         and ship_state['can_deploy_mine'] and speed > self.mine_speed_gate)
 
         return thrust, movement_turn, drop_mine
 
@@ -226,7 +228,7 @@ class SpinBotController(KesslerController):
         return thrust, turn_rate, fire, drop_mine
 
     def build_mine_fis(self, g=None):
-        """Mine FIS. g = 4 genes in [0, 1], tuned by the GA (see BEST_GENOME)."""
+        """Mine FIS. g = 9 genes in [0, 1], tuned by the GA (see BEST_GENOME)."""
         g = g if g is not None else BEST_GENOME
 
         near = ctrl.Antecedent(np.arange(0, 401, 1), 'near_dist')  # nearest asteroid, m
