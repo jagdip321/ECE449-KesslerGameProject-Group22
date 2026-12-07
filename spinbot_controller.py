@@ -6,9 +6,10 @@ import skfuzzy as fuzz
 from skfuzzy import control as ctrl
 from kesslergame import KesslerController
 
+BEST_GENOME = (0.337, 0.837, 0.707, 0.891, 1, 0, 0.402, 0.485, 0.592)  # After 20 generations of the GA at the bottom of this file
 
 class SpinBotController(KesslerController):
-    def __init__(self):
+    def __init__(self, g=None):
         """
         This controller uses fuzzy logic similar to lab 4.
         angle_to_turn is in degrees and represents the angle the ship should turn.
@@ -17,14 +18,16 @@ class SpinBotController(KesslerController):
 
         """
         # Define fuzzy logic variables for angle to turn, turn rate, and shooting decision.
+        g = g if g is not None else BEST_GENOME
         angle_to_turn = ctrl.Antecedent(np.arange(-180, 181, 1), 'angle_to_turn')
         turn_rate = ctrl.Consequent(np.arange(-180, 181, 1), 'turn_rate')
         ship_fire = ctrl.Consequent(np.linspace(0, 1, 101), 'ship_fire')
 
         # Define fuzzy logic membership functions for angle to turn, turn rate, and shooting decision.
-        angle_to_turn['left'] = fuzz.trapmf(angle_to_turn.universe, [-180, -180, -5, 0])
-        angle_to_turn['aligned'] = fuzz.trimf(angle_to_turn.universe, [-5, 0, 5])
-        angle_to_turn['right'] = fuzz.trapmf(angle_to_turn.universe, [0, 5, 180, 180])
+        w = 2 + g[4] * 8  # "aligned" half-width in degrees
+        angle_to_turn['left'] = fuzz.trapmf(angle_to_turn.universe, [-180, -180, -w, 0])
+        angle_to_turn['aligned'] = fuzz.trimf(angle_to_turn.universe, [-w, 0, w])
+        angle_to_turn['right'] = fuzz.trapmf(angle_to_turn.universe, [0, w, 180, 180])
 
         # Spin near maximum speed when turning; slow down when aligned.
         turn_rate['left'] = fuzz.trimf(turn_rate.universe, [-180, -180, -150])
@@ -42,8 +45,8 @@ class SpinBotController(KesslerController):
 
         self.shooting_control = ctrl.ControlSystem([rule1, rule2, rule3])
         self.bullet_speed = 800.0
-        self.fire_threshold = 0.5
-        self.collision_lookahead = 3.0  # Only target threats within this many seconds.
+        self.fire_threshold = 0.3 + g[5] * 0.4
+        self.collision_lookahead = 1.5 + g[8] * 3.0  # Only target threats within this many seconds.
         self.collision_margin = 20.0  # Extra clearance around the combined radii, in metres.
 
         # Define fuzzy logic variables for movement thrust and rotation.
@@ -54,7 +57,7 @@ class SpinBotController(KesslerController):
         move_turn = ctrl.Consequent(np.arange(-180, 181, 1), 'move_turn')
 
         # Membership functions for distance and relative angle to the nearest asteroid.
-        asteroid_distance['close'] = fuzz.trapmf(asteroid_distance.universe, [0, 0, 80, 150])
+        asteroid_distance['close'] = fuzz.trapmf(asteroid_distance.universe, [0, 0, 60 + g[6] * 60, 130 + g[6] * 60])
         asteroid_distance['medium'] = fuzz.trimf(asteroid_distance.universe, [100, 225, 350])
         asteroid_distance['far'] = fuzz.trapmf(asteroid_distance.universe, [280, 380, 500, 500])
 
@@ -67,7 +70,7 @@ class SpinBotController(KesslerController):
         # Membership functions for thrust and movement turn rate.
         ship_thrust['reverse'] = fuzz.trimf(ship_thrust.universe, [-150, -150, -50])
         ship_thrust['none'] = fuzz.trimf(ship_thrust.universe, [-20, 0, 20])
-        ship_thrust['cruise'] = fuzz.trimf(ship_thrust.universe, [10, 50, 90])
+        ship_thrust['cruise'] = fuzz.trimf(ship_thrust.universe, [10, 30 + g[7] * 60, 90])
         ship_thrust['forward'] = fuzz.trimf(ship_thrust.universe, [60, 150, 150])
 
         move_turn['left'] = fuzz.trimf(move_turn.universe, [-180, -180, -90])
@@ -92,7 +95,7 @@ class SpinBotController(KesslerController):
 
         self.movement_control = ctrl.ControlSystem(move_rules)
         self.movement_sim = ctrl.ControlSystemSimulation(self.movement_control)
-        self.build_mine_fis()
+        self.build_mine_fis(g)
 
     def find_closest_asteroid(self, ship_state: Dict, asteroids: List[Dict]) -> Tuple[Dict, float]:
         """Return the closest asteroid and its distance from the ship."""
@@ -127,7 +130,7 @@ class SpinBotController(KesslerController):
         self.mine_sim.compute()
         speed = math.hypot(*ship_state['velocity'])
         drop_mine = bool(self.mine_sim.output['drop'] > self.mine_threshold
-                         and ship_state['can_deploy_mine'] and speed > 50)
+                         and ship_state['can_deploy_mine'] and speed > self.mine_speed_gate)
 
         return thrust, movement_turn, drop_mine
 
@@ -225,25 +228,112 @@ class SpinBotController(KesslerController):
         turn_rate = aiming_turn if aiming_turn is not None else movement_turn
         return thrust, turn_rate, fire, drop_mine
 
-    def build_mine_fis(self, g=(0.5, 0.5, 0.5)):
-        """Mine FIS. g = 3 genes in [0, 1] (defaults now, tuned by the GA later)."""
-        near = ctrl.Antecedent(np.arange(0, 401, 1), 'near_dist')   # nearest asteroid, m
-        crowd = ctrl.Antecedent(np.arange(0, 11, 1), 'crowd')       # asteroids within 250 m
+    def build_mine_fis(self, g=None):
+        """Mine FIS. Uses genes g[0]..g[3] in [0, 1], tuned by the GA (see BEST_GENOME)."""
+        g = g if g is not None else BEST_GENOME
+
+        near = ctrl.Antecedent(np.arange(0, 401, 1), 'near_dist')  # nearest asteroid, m
+        crowd = ctrl.Antecedent(np.arange(0, 11, 1), 'crowd')  # asteroids within 250 m
         drop = ctrl.Consequent(np.linspace(0, 1, 101), 'drop')
-        c, n = 50 + g[0] * 150, 1 + g[1] * 4                        # "close" cutoff, "many" cutoff
+        c, n = 100 + g[0] * 200, 1 + g[1] * 2  # "close" cutoff, "many" cutoff
+
         near['close'] = fuzz.trimf(near.universe, [0, 0, c])
         near['far'] = fuzz.trapmf(near.universe, [0, c, 400, 400])
+
         crowd['few'] = fuzz.trimf(crowd.universe, [0, 0, n])
         crowd['many'] = fuzz.trapmf(crowd.universe, [0, n, 10, 10])
+
         drop['no'] = fuzz.trimf(drop.universe, [0, 0, 0.5])
         drop['yes'] = fuzz.trimf(drop.universe, [0.5, 1, 1])
+
         self.mine_control = ctrl.ControlSystem([
             ctrl.Rule(near['close'] & crowd['many'], drop['yes']),
             ctrl.Rule(near['close'] & crowd['few'], drop['no']),
             ctrl.Rule(near['far'], drop['no'])])
+
         self.mine_sim = ctrl.ControlSystemSimulation(self.mine_control)
-        self.mine_threshold = 0.3 + g[2] * 0.4
+        self.mine_threshold = 0.2 + g[2] * 0.4
+        self.mine_speed_gate = 10 + g[3] * 60
 
     @property
     def name(self) -> str:
         return "SpinBot"
+
+
+# ---------------------------------------------------------------------------
+# Genetic algorithm (training only). Run this file directly to train:
+#     python spinbot_controller.py
+# Nothing below runs when the file is imported as a controller.
+# ---------------------------------------------------------------------------
+import random
+
+N_GENES, POP, GENS, RUNS = 9, 20, 20, 4
+BASELINE = [0.384, 0.728, 0.459, 0.932, 0.375, 0.5, 0.333, 0.333, 0.5]
+
+
+def make_scenario():
+    from kesslergame import Scenario
+    return Scenario(name='GA Scenario',
+                    num_asteroids=10,
+                    ship_states=[
+                        {'position': (400, 400), 'angle': 90, 'lives': 3, 'team': 1, 'mines_remaining': 3},
+                        {'position': (400, 600), 'angle': 90, 'lives': 3, 'team': 2, 'mines_remaining': 3},
+                    ],
+                    map_size=(1000, 800),
+                    time_limit=120,
+                    ammo_limit_multiplier=0,
+                    stop_if_no_ammo=False)
+
+
+def play(job):
+    """One game: (genome, seed) -> fitness. Higher is better."""
+    from kesslergame import TrainerEnvironment
+    from test_controller import TestController  # only needed for training
+    genome, seed = job
+    random.seed(seed)
+    env = TrainerEnvironment(settings={'perf_tracker': False, 'frequency': 30})
+    score, _ = env.run(scenario=make_scenario(),
+                       controllers=[SpinBotController(tuple(genome)), TestController()])
+    me, opp = score.teams[0], score.teams[1]
+    return (me.asteroids_hit - opp.asteroids_hit) - 10 * me.deaths
+
+
+_cache = {}
+
+
+def evaluate(pop, pool):
+    """Fitness of each genome = sum over RUNS seeds. Cached by genome."""
+    todo = [g for g in {tuple(g) for g in pop} if g not in _cache]
+    jobs = [(g, s) for g in todo for s in range(RUNS)]
+    results = pool.map(play, jobs, chunksize=1)
+    for i, g in enumerate(todo):
+        _cache[g] = sum(results[i * RUNS:(i + 1) * RUNS])
+    return [_cache[tuple(g)] for g in pop]
+
+
+def run_ga():
+    from multiprocessing import Pool
+    clamp = lambda x: min(1.0, max(0.0, x))
+    pop = [list(BASELINE)] + [[random.random() for _ in range(N_GENES)] for _ in range(POP - 1)]
+    with Pool() as pool:
+        for gen in range(GENS):
+            fit = evaluate(pop, pool)
+            ranked = sorted(zip(fit, pop), key=lambda t: t[0], reverse=True)
+            print(gen, ranked[0][0], [round(x, 3) for x in ranked[0][1]], flush=True)
+            new = [list(g) for _, g in ranked[:2]]  # elitism
+            while len(new) < POP:
+                a = max(random.sample(ranked, 3), key=lambda t: t[0])[1]  # tournament
+                b = max(random.sample(ranked, 3), key=lambda t: t[0])[1]
+                child = []
+                for x, y in zip(a, b):
+                    w = random.random()
+                    child.append(clamp(w * x + (1 - w) * y + random.gauss(0, 0.1)))
+                new.append(child)
+            pop = new
+        fit = evaluate(pop, pool)
+    best = max(zip(fit, pop), key=lambda t: t[0])[1]
+    print('BEST_GENOME =', tuple(round(x, 3) for x in best))
+
+
+if __name__ == '__main__':
+    run_ga()
